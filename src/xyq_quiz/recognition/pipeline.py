@@ -16,6 +16,7 @@ from xyq_quiz.performance_recording import option_call
 from xyq_quiz.knowledge.matcher import QuestionMatcher
 from xyq_quiz.knowledge.models import OptionMatch, QuestionMatch, normalize_text
 from xyq_quiz.recognition.models import (
+    CHANGWAN_EXAM_PROFILE,
     ActivityKind,
     ConfidenceLevel,
     DetectedLayout,
@@ -214,7 +215,11 @@ class RecognitionPipeline:
 
         question_match = question_attempt.match
         assert question_match is not None
-        option_ocrs = self._recognize_options(option_raw_crops, option_crops)
+        option_role = (
+            OCRRole.OPTION_BODY if layout.profile_name == CHANGWAN_EXAM_PROFILE
+            else OCRRole.OPTION
+        )
+        option_ocrs = self._recognize_options(option_raw_crops, option_crops, role=option_role)
         ocr_ms = max(
             0.0,
             _milliseconds_since(ocr_started) - question_attempt.match_ms,
@@ -360,6 +365,8 @@ class RecognitionPipeline:
         self,
         raw_crops: Sequence[NDArray[np.uint8]],
         fallback_crops: Sequence[NDArray[np.uint8]],
+        *,
+        role: OCRRole = OCRRole.OPTION,
     ) -> tuple[OCRText, ...]:
         with self._lifecycle_lock:
             if self._closed:
@@ -370,7 +377,7 @@ class RecognitionPipeline:
                         index,
                         self._recognize_crop,
                         raw_crop,
-                        OCRRole.OPTION,
+                        role,
                         fallback_crop,
                     ),
                 )

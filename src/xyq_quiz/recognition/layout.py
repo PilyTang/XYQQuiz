@@ -820,6 +820,8 @@ def _layout_quality(layout: DetectedLayout) -> float:
 
 def build_layout_detector(
     profiles: Sequence[LayoutProfile],
+    *,
+    fallback_profile: LayoutProfile | None = None,
 ) -> ResolutionAdaptiveLayoutDetector:
     if not profiles:
         raise ValueError("at least one layout profile is required")
@@ -834,6 +836,16 @@ def build_layout_detector(
                     (profile.name, TemplateLayoutDetector(profile))
                     for profile in profiles
                 )
+            ),
+        )
+    if fallback_profile is not None:
+        # A bundled alternate layout must not compete with a configured match
+        # or change the geometry-first behavior of older multi-profile configs.
+        detector = FallbackLayoutDetector(
+            detector,
+            ResolutionAdaptiveLayoutDetector(
+                TemplateLayoutDetector(fallback_profile),
+                max_analysis_width=fallback_profile.reference_width,
             ),
         )
     return ResolutionAdaptiveLayoutDetector(

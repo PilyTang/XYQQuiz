@@ -156,6 +156,20 @@ def test_option_line_segmentation_ignores_border_and_is_not_layout_specific() ->
     assert np.any(lines[0] < 150)
 
 
+def test_option_body_keeps_short_text_at_left_of_wide_borderless_crop() -> None:
+    image = _canvas()
+    _draw_text(image, "AB", (3, 45))
+
+    with pytest.raises(LineSegmentationError, match="no text lines"):
+        segment_text_lines(image, OCRRole.OPTION)
+    lines = segment_text_lines(image, OCRRole.OPTION_BODY)
+
+    assert len(lines) == 1
+    assert np.count_nonzero(np.any(lines[0] < 150, axis=2)) == np.count_nonzero(
+        np.any(image < 150, axis=2)
+    )
+
+
 def test_line_segmentation_ignores_isolated_noise_but_keeps_small_punctuation() -> None:
     image = _canvas()
     image[25, 30] = 0

@@ -8,6 +8,9 @@ from pathlib import Path
 from xyq_quiz.capture.models import Rect
 
 
+CHANGWAN_EXAM_PROFILE = "keju-changwan-exam"
+
+
 class ConfidenceLevel(StrEnum):
     """Presentation-safe recognition confidence tiers.
 

@@ -20,7 +20,7 @@ if not native_helper.is_file():
         "Native preview helper is missing; run scripts/build-native-helper.ps1 first"
     )
 binaries.append((str(native_helper), "native"))
-hiddenimports = []
+hiddenimports = ["xyq_quiz.launcher"]
 for package in (
     "rapidocr",
     "onnxruntime",
@@ -61,14 +61,14 @@ webview_excludes = [
 ]
 
 a = Analysis(
-    [str(SOURCE_ROOT / "xyq_quiz" / "launcher.py")],
+    [str(SOURCE_ROOT / "xyq_quiz" / "bootstrap.py")],
     pathex=[str(SOURCE_ROOT)],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    runtime_hooks=[str(PROJECT_ROOT / "packaging" / "rth_startup.py")],
     excludes=["pytest", *webview_excludes],
     noarchive=False,
     optimize=0,

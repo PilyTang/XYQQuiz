@@ -23,7 +23,7 @@ from xyq_quiz.recognition.layout import (
     TemplateLayoutDetector,
     build_layout_detector,
 )
-from xyq_quiz.recognition.models import DetectedLayout, NormalizedRect
+from xyq_quiz.recognition.models import CHANGWAN_EXAM_PROFILE, DetectedLayout, NormalizedRect
 from xyq_quiz.capture.models import Rect
 from xyq_quiz.tools.calibrate import calibrate
 
@@ -492,6 +492,34 @@ def test_single_profile_builder_keeps_native_size_detection_compatibility(
 
     assert isinstance(detector, ResolutionAdaptiveLayoutDetector)
     assert detector.detect(frame) is not None
+
+
+def test_bundled_changwan_layout_adds_a_fallback_to_legacy_single_profile(tmp_path: Path) -> None:
+    legacy_path, legacy_frame = _write_profile(tmp_path)
+    legacy = LayoutProfile.load(legacy_path)
+    layouts = Path(__file__).parents[2] / "data" / "layouts"
+    changwan = LayoutProfile.load(layouts / f"{CHANGWAN_EXAM_PROFILE}.json")
+    detector = build_layout_detector((legacy,), fallback_profile=changwan)
+    legacy_match = build_layout_detector((legacy,)).detect(legacy_frame)
+    assert legacy_match is not None
+    assert detector.detect(legacy_frame) == legacy_match
+
+    width, height = changwan.reference_width, changwan.reference_height
+    frame = np.full((height, width), 80, dtype=np.uint8)
+    anchor_boxes = []
+    for anchor, template in zip(changwan.anchors, layout_module.validate_anchor_templates(changwan), strict=True):
+        assert anchor.reference_rect is not None
+        box = layout_module._map_rect(anchor.reference_rect, width, height)
+        frame[box.y : box.y + box.height, box.x : box.x + box.width] = template
+        anchor_boxes.append(box)
+    result = detector.detect(frame)
+    assert result is not None and result.profile_name == CHANGWAN_EXAM_PROFILE
+    assert result.option_rects == tuple(
+        layout_module._map_rect(rect, width, height) for rect in changwan.option_rects
+    )
+    title = anchor_boxes[0]
+    frame[title.y : title.y + title.height, title.x : title.x + title.width] = 80
+    assert detector.detect(frame) is None
 
 
 def test_anchor_reference_rects_translate_rois_across_canvas_aspect_ratios(

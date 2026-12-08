@@ -19,9 +19,8 @@ def _paths(tmp_path: Path) -> RuntimePaths:
 
 def test_self_test_checks_real_configured_recognition_layouts() -> None:
     config = Path(__file__).parents[2] / "config.example.json"
-    detail = selftest_module._check_recognition_layouts(config)
-    assert "anchors=" in detail
-    assert int(detail.rsplit("=", 1)[1]) > 0
+    detail = selftest_module._check_recognition_layouts(config, config.parent / "data")
+    assert detail.endswith("anchors=11")
 
 
 def test_self_test_writes_machine_and_human_reports_with_exit_boundary(
@@ -50,6 +49,7 @@ def test_self_test_writes_machine_and_human_reports_with_exit_boundary(
 
 
 def test_manifest_verifier_checks_hash_and_rejects_extra_files(tmp_path: Path) -> None:
+    package_root = tmp_path
     internal = tmp_path / "_internal"
     internal.mkdir()
     payload = b"runtime"
@@ -73,7 +73,7 @@ def test_manifest_verifier_checks_hash_and_rejects_extra_files(tmp_path: Path) -
         },
         "files": [
             {
-                "path": "python.dll",
+                "path": "_internal/python.dll",
                 "size": len(payload),
                 "sha256": hashlib.sha256(payload).hexdigest(),
             }
@@ -83,14 +83,29 @@ def test_manifest_verifier_checks_hash_and_rejects_extra_files(tmp_path: Path) -
         json.dumps(manifest), encoding="utf-8"
     )
 
-    assert verify_build_manifest(internal) == "已校验 1 个不可变文件"
+    manifest_path = internal / "build-manifest.json"
+    assert verify_build_manifest(package_root, manifest_path=manifest_path) == "已校验 1 个不可变文件"
+    user_data = package_root / "user-data"
+    user_data.mkdir()
+    (user_data / "questions.json").write_text("user-owned local questions")
+    assert verify_build_manifest(package_root, manifest_path=manifest_path) == "已校验 1 个不可变文件"
     (internal / "stale.dll").write_bytes(b"stale")
     try:
-        verify_build_manifest(internal)
+        verify_build_manifest(package_root, manifest_path=manifest_path)
     except ValueError as error:
         assert "未声明文件" in str(error)
     else:
         raise AssertionError("unlisted file must fail verification")
+    (internal / "stale.dll").unlink()
+    misplaced = internal / "user-data"
+    misplaced.mkdir()
+    (misplaced / "questions.json").write_text("must remain forbidden inside immutable payload")
+    try:
+        verify_build_manifest(package_root, manifest_path=manifest_path)
+    except ValueError as error:
+        assert "未声明文件" in str(error)
+    else:
+        raise AssertionError("mutable data inside _internal must remain an error")
 
 
 def test_version_report_is_json_and_does_not_need_console(tmp_path: Path) -> None:

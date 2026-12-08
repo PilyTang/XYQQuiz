@@ -27,6 +27,7 @@ class LineSegmentationError(ValueError):
 class OCRRole(str, Enum):
     QUESTION = "question"
     OPTION = "option"
+    OPTION_BODY = "option-body"
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +51,9 @@ _LINE_PROFILES = {
     # excludes the decorative question badge that sits outside the pale panel.
     OCRRole.QUESTION: _LineProfile(0.05, 0.995, 0.05, 0.97, 12),
     OCRRole.OPTION: _LineProfile(0.14, 0.97, 0.22, 0.88, 3),
+    # This region starts after the option letter and inside the button border.
+    # The normal option inset would discard short answers at its left edge.
+    OCRRole.OPTION_BODY: _LineProfile(0.0, 1.0, 0.0, 1.0, 3),
 }
 _DARK_THRESHOLD = 150
 _MIN_REC_ONLY_CONFIDENCE = 0.5

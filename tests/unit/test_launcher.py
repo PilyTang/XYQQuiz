@@ -514,9 +514,11 @@ def test_version_report_runs_before_activation_or_elevation(
     assert '"app_id": "xyq-quiz"' in payload
 
 
+@pytest.mark.parametrize("extra_args", [[], ["--no-dialog"]])
 def test_headless_no_dialog_self_test_failure_never_blocks_on_message_box(
     tmp_path: Path,
     monkeypatch,
+    extra_args,
 ) -> None:
     monkeypatch.setattr(
         launcher_module,
@@ -533,7 +535,7 @@ def test_headless_no_dialog_self_test_failure_never_blocks_on_message_box(
         [
             "--self-test",
             "--headless",
-            "--no-dialog",
+            *extra_args,
             "--report-dir",
             str(tmp_path / "report"),
         ]

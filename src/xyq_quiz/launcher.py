@@ -40,6 +40,10 @@ def bootstrap_frozen_stdio() -> None:
 
 bootstrap_frozen_stdio()
 
+from xyq_quiz.startup import note_startup, record_startup_error, startup_log_path
+
+note_startup("loading-dependencies")
+
 import uvicorn
 
 from xyq_quiz.capture.hub import LatestFrameHub
@@ -73,6 +77,7 @@ from xyq_quiz.recognition.layout import (
     validate_anchor_templates,
 )
 from xyq_quiz.recognition.ocr import RapidOCREngine
+from xyq_quiz.recognition.models import CHANGWAN_EXAM_PROFILE
 from xyq_quiz.recognition.pipeline import RecognitionPipeline
 from xyq_quiz.runtime.coordinator import RecognitionCoordinator
 from xyq_quiz.runtime.activation import (
@@ -81,7 +86,7 @@ from xyq_quiz.runtime.activation import (
     activate_existing,
     current_instance_names,
 )
-from xyq_quiz.runtime.paths import RuntimePaths, initialize_portable_state
+from xyq_quiz.runtime.paths import RuntimePaths, initialize_portable_state, select_writable_portable_paths
 from xyq_quiz.runtime.portable import migrate_portable_state
 from xyq_quiz.runtime.state import RuntimeStore
 from xyq_quiz.selftest import run_self_test, version_payload, write_version_report
@@ -506,6 +511,9 @@ def build_services(
         config.effective_layout_paths
     )
     paths = runtime_paths or RuntimePaths.discover()
+    changwan_profile = validate_recognition_assets(
+        paths.default_data_dir / "layouts" / f"{CHANGWAN_EXAM_PROFILE}.json"
+    )
     initialize_question_supplements(config.data_dir, paths.default_data_dir)
     current = load_current_generation(config.data_dir)
     local_question_store = LocalQuestionStore(paths.local_questions_path)
@@ -535,7 +543,10 @@ def build_services(
             break
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    layout_detector = ActivityLayoutDetector(build_layout_detector(layout_profiles), teacher_detector)
+    layout_detector = ActivityLayoutDetector(
+        build_layout_detector(layout_profiles, fallback_profile=changwan_profile),
+        teacher_detector,
+    )
     native_preview_helper = locate_native_preview_helper(
         app_root=paths.app_root,
         resource_root=paths.resource_root,
@@ -651,6 +662,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.no_dialog and not args.self_test:
         parser.error("--no-dialog 只能与 --self-test 一起使用")
     paths = RuntimePaths.discover()
+    note_startup("paths-discovered", paths.app_root)
     if args.version:
         if args.report_dir is not None:
             write_version_report(paths, args.report_dir)
@@ -670,7 +682,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.self_test:
         if args.report_dir is None:
-            if not args.no_dialog:
+            note_startup("startup-error", "--self-test requires --report-dir")
+            if not args.no_dialog and not args.headless:
                 _show_message(
                     "XYQQuiz 自检",
                     "--self-test 必须同时指定 --report-dir",
@@ -679,6 +692,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         try:
             if paths.frozen:
+                paths = select_writable_portable_paths(paths)
+                note_startup("self-test-state", paths.state_root)
                 initialize_portable_state(paths)
                 migrate_portable_state(paths.config_path, paths.data_dir)
             config_path = args.config
@@ -691,7 +706,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 headless=args.headless,
             )
         except Exception as error:
-            if not args.no_dialog:
+            record_startup_error(error)
+            if not args.no_dialog and not args.headless:
                 _show_message("XYQQuiz 自检失败", str(error), error=True)
             return 1
         if not args.headless and not args.no_dialog:
@@ -703,6 +719,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0 if report.ok else 1
 
     names = current_instance_names()
+    note_startup("single-instance-check")
     try:
         if activate_existing(names.pipe, webbrowser.open):
             return 0
@@ -714,12 +731,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         _show_message("XYQQuiz 启动失败", "提权子进程没有管理员权限", error=True)
         return 1
     try:
+        note_startup("elevation-check")
         elevated_args = list(raw_args)
         if "--elevated-child" not in elevated_args:
             elevated_args.append("--elevated-child")
         if not ensure_elevated(elevated_args):
             return 0
     except ElevationError as error:
+        record_startup_error(error)
         _show_message("XYQQuiz 启动失败", str(error), error=True)
         return 1
 
@@ -728,6 +747,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         with SingleInstance(names.mutex):
             if paths.frozen:
                 try:
+                    paths = select_writable_portable_paths(paths)
+                    note_startup("portable-state", paths.state_root)
                     initialize_portable_state(paths)
                     migrate_portable_state(paths.config_path, paths.data_dir)
                 except OSError as error:
@@ -736,8 +757,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         f"{error}\n请稍后重试，或解压到新的可写目录；已有配置和题库不会被覆盖。"
                     ) from error
             config_path = _select_runtime_config_path(args.config, paths)
+            note_startup("loading-config", config_path)
             config = AppConfig.load(config_path)
             log_handler = configure_logging(config.log_path)
+            note_startup("main-log-ready", config.log_path)
             from xyq_quiz.performance.hardware_profile import initialize_resource_profile
             config = initialize_resource_profile(config, config_path or paths.config_path)
             requested_port = config.web.port if args.external_browser else 0
@@ -780,6 +803,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         config_path=config_path or paths.config_path,
                         desktop_mode=desktop_controller is not None,
                     )
+                    note_startup("services-ready")
                     if desktop_controller is not None:
                         def preview_visibility_changed(visible: bool) -> None:
                             services.preview_owner_visible = visible
@@ -878,10 +902,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             logging.getLogger(__name__).exception("现有实例激活失败")
             return 3
     except StartupAssetError as error:
+        record_startup_error(error)
         logging.getLogger(__name__).error("%s", error)
         _show_message("XYQQuiz 启动资源错误", str(error), error=True)
         return 2
-    except Exception:
+    except Exception as error:
+        record_startup_error(error)
         logging.getLogger(__name__).exception("XYQ Quiz 启动失败")
         _show_message(
             "XYQQuiz 启动失败",
@@ -897,6 +923,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _show_message(title: str, message: str, *, error: bool = False) -> None:
+    if error:
+        note_startup("startup-error", message)
+    if error and (path := startup_log_path()) is not None:
+        message += f"\n\n启动记录：{path}"
     if os.name == "nt" and bool(getattr(sys, "frozen", False)):
         flags = 0x00000010 if error else 0x00000040
         ctypes.windll.user32.MessageBoxW(None, message, title, flags)

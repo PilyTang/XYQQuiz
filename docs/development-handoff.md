@@ -1,6 +1,6 @@
-# 0.5.9 开发交接
+# 0.5.10 开发交接
 
-0.5.9 在教师节维护分支构建；复现本地便携包请使用包内 `_internal/build-manifest.json` 记录的完整 Git 提交。GitHub 标签发布状态请以远端为准。仓库包含源代码、模型、布局、官方题库与独立补充图标，另一台电脑无需原开发机临时目录即可运行公开测试和构建。完整私人游戏截图不在仓库中，相应回归会跳过。
+0.5.10 整合目录不可写时的启动修复和畅玩服会试独立布局；复现便携包请使用包内 `_internal/build-manifest.json` 记录的完整 Git 提交。GitHub 标签发布状态请以远端为准。仓库包含源代码、模型、布局、官方题库与独立补充图标，另一台电脑无需原开发机临时目录即可运行公开测试和构建。完整私人游戏截图不在仓库中，相应回归会跳过。
 
 ## 环境与启动
 
@@ -24,6 +24,9 @@ Copy-Item config.example.json config.json
 
 | 范围 | 入口与说明 |
 |---|---|
+| 启动记录与状态目录 | `bootstrap.py`、`startup.py`、`runtime/paths.py`、`packaging/rth_startup.py`；[目录不可写修复](2026-10-13-desktop-startup.md) |
+| 畅玩服会试 | `data/layouts/keju-changwan-exam.json`、`recognition/layout.py`、`launcher.build_services`；原有布局先匹配，新布局从内置资源加载，旧数据目录不必补写 |
+| 畅玩服短选项 | `recognition/pipeline.py` 按布局选择 `OCRRole.OPTION_BODY`；仅用于已裁去字母和边框的选项区域，原有 `OPTION` 路径保留 |
 | 首次硬件分档 | `src/xyq_quiz/performance/hardware_profile.py`、`config.py`；[分档与低配模式](low-resource-mode.md) |
 | 后端保存与运行上限 | `performance/settings.py`、`performance/controller.py`；[显卡优先](2026-09-08-gpu-default.md) |
 | 教师节识别 | `recognition/teachers_day.py`、`knowledge/teacher_matcher.py`、`runtime/coordinator.py`；[遮挡容错](teacher-cursor-occlusion.md) |
@@ -48,18 +51,19 @@ git diff --check
 合并到 main 后等待 CI 通过，再从对应干净提交创建版本标签。正式构建命令：
 
 ```powershell
-.\scripts\build-release.ps1 -Version 0.5.9 -Commit (git rev-parse HEAD)
+.\scripts\build-release.ps1 -Version 0.5.10 -Commit (git rev-parse HEAD)
 ```
 
-标签、应用版本、PE 版本、发布说明必须一致。推送 `v0.5.9` 会触发完整测试、公开树审计、冻结包构建与自检，发布 ZIP 和 SHA-256。完整解压到新目录验证，保留 `longPathAware`，不要以源码运行代替冻结 EXE 验证。构建产物不提交 Git。
+标签、应用版本、PE 版本、发布说明必须一致。推送 `v0.5.10` 会触发完整测试、公开树审计、冻结包构建与自检，发布 ZIP 和 SHA-256；若使用已验证的本地正式包同步，则按发布流程直接上传同一份产物，不再推送标签触发第二次构建。完整解压到新目录验证，保留 `longPathAware`，不要以源码运行代替冻结 EXE 验证。构建产物不提交 Git。
 
 ## 尚未解决的边界
 
 - Windows 10 1909（18363.657）报告 `windows_capture.pyd / 0xC0000409`；原生捕获崩溃仍待定位，不能标为已修复。
 - 硬件分档覆盖边界、保存、迁移、异常及本机读取；尚未在多台真实低端机器验证门槛和速度收益。
 - 私人完整截图、全部系统/驱动/DPI 组合及长期活动现场验收不由公开测试替代。
+- 畅玩服只完成反馈会试截图及变换回放，尚未完成多题面和活动现场连续答题验收；目录写入修复也不覆盖系统在 Python 启动前拦截的情况。
 
-旧 `v0.4.1-handoff.md`、日期命名的实验文档和历史验收数字只用于追溯；用户当前行为以 README、[0.5.9 发布说明](releases/v0.5.9.md) 及上述专题文档为准。
+旧 `v0.4.1-handoff.md`、日期命名的实验文档和历史验收数字只用于追溯；用户当前行为以 README、[0.5.10 发布说明](releases/v0.5.10.md) 及上述专题文档为准。
 
 0.5.9 增量说明：有效文字库为 3,166 条（官方 2,586 条、独立补充 580 条）；教师节有效官方 335 条、补充 114 条，共 449 条、366 个名称。来源审计见 [官网补充说明](2026-10-03-official-tools-bank.md)。判断题 574 条仅归档，未启用识别。
 
@@ -67,4 +71,4 @@ git diff --check
 
 识别诊断由 coordinator 保存最近完整识别场景，导出帧、运行状态、裁剪、布局和元数据一致；无一致场景时不拼接过期结果。诊断只写本地文件。
 
-发布前修复后完整回归为 838 passed、3 skipped，覆盖升级、失败保留、重复启动、自定义目录、官方刷新与诊断一致性。最终发布提交和冻结包结果以本版 Actions 和构建清单为准；源码回归不替代活动现场验收。
+0.5.9 发布前修复后完整回归为 838 passed、3 skipped，覆盖升级、失败保留、重复启动、自定义目录、官方刷新与诊断一致性。该数量仅作历史记录；0.5.10 完整回归和冻结包结果以本版 Actions、发布记录和构建清单为准，源码回归不替代活动现场验收。

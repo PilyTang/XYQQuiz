@@ -192,7 +192,7 @@ def verify_build_manifest(
             raise ValueError(f"文件 SHA-256 不匹配：{relative}")
 
     if strict_extra:
-        mutable_roots = {"config.json", "data", "logs", "diagnostics", "state-backups"}
+        mutable_roots = {"config.json", "data", "user-data", "logs", "diagnostics", "state-backups"}
         actual = set()
         for path in package_root.rglob("*"):
             if not path.is_file() or path == manifest_path:
@@ -218,14 +218,14 @@ def _default_checks(
 ) -> tuple[tuple[str, Callable[[], str]], ...]:
     checks: list[tuple[str, Callable[[], str]]] = [
         ("platform", _check_platform),
-        ("portable-write", lambda: _check_writable(paths.app_root)),
+        ("portable-write", lambda: _check_writable(paths.state_root)),
         (
             "build-manifest",
             lambda: _check_manifest_for_runtime(paths),
         ),
         ("portable-state", lambda: _check_state(config_path)),
         ("teachers-day-assets", lambda: _check_teacher_assets(paths, config_path)),
-        ("recognition-layouts", lambda: _check_recognition_layouts(config_path)),
+        ("recognition-layouts", lambda: _check_recognition_layouts(config_path, paths.default_data_dir)),
         ("native-imports", _check_native_imports),
         ("ocr-inference", _check_ocr_inference),
         ("local-web-security", _check_web_security),
@@ -259,7 +259,7 @@ def _check_writable(root: Path) -> str:
             raise RuntimeError("写入探针内容不一致")
     finally:
         probe.unlink(missing_ok=True)
-    return "便携根目录可创建、刷新、读取和删除文件"
+    return "运行数据目录可创建、刷新、读取和删除文件"
 
 
 def _check_manifest_for_runtime(paths: RuntimePaths) -> str:
@@ -290,12 +290,14 @@ def _check_teacher_assets(paths: RuntimePaths, config_path: Path) -> str:
     return f"教师节题库、图标和定位资源可用，records={bank.count}"
 
 
-def _check_recognition_layouts(config_path: Path) -> str:
+def _check_recognition_layouts(config_path: Path, default_data_dir: Path) -> str:
     from xyq_quiz.recognition.layout import LayoutProfile, validate_anchor_templates
+    from xyq_quiz.recognition.models import CHANGWAN_EXAM_PROFILE
 
     config = AppConfig.load(config_path)
     count = 0
-    for path in config.effective_layout_paths:
+    bundled_layout = default_data_dir / "layouts" / f"{CHANGWAN_EXAM_PROFILE}.json"
+    for path in dict.fromkeys((*config.effective_layout_paths, bundled_layout)):
         count += len(validate_anchor_templates(LayoutProfile.load(path)))
     return f"科举定位资源可用，anchors={count}"
 

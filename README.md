@@ -26,11 +26,13 @@ XYQQuiz 是一个在 Windows 本机运行的《梦幻西游》答题辅助显示
 - 支持单实例启动、端口冲突提示、题库原子更新和一键退出。
 - 可按需保存识别诊断或不含游戏画面的环境诊断。
 
-当前版本为 `0.5.9`：文字记录增至 3,166 条，教师节图标增至 449 条；升级后首次正常启动自动补齐旧数据目录的文字补充，保留本地补题；本地识别诊断导出同一场景的画面与结果。详见 [0.5.9 更新说明](docs/releases/v0.5.9.md)。Windows 11 x64 已验证；Windows 10 1903 及以上 x64 为目标兼容范围，尚未完成全面实机验证。
+当前版本为 `0.5.10`：新增畅玩服会试独立布局并保留时间服兼容；修复解压目录禁止写入时的初始化失败，增加依赖加载前的启动记录。内置文字记录仍为 3,166 条、教师节图标 449 条。详见 [0.5.10 更新说明](docs/releases/v0.5.10.md)。Windows 11 x64 已验证；Windows 10 1903 及以上 x64 为目标兼容范围，尚未完成全面实机验证。
+
+原有时间服和自定义布局优先，未匹配时再尝试畅玩服会试布局；旧配置和题库无需修改。畅玩服短选项使用独立取字范围，匹配证据不足时仍只提示候选或不画框；已完成反馈截图回放，尚未完成活动现场连续答题验收。
 
 ## 直接使用 Windows 便携版
 
-1. 获取 `XYQQuiz-v0.5.9-win10-win11-x64.zip` 和同名 `.sha256`。
+1. 获取 `XYQQuiz-v0.5.10-win10-win11-x64.zip` 和同名 `.sha256`。
 2. 完整解压到一个新目录，不要直接在压缩包里运行。
 3. 双击 `XYQQuiz.exe`，首次捕获时允许 UAC 管理员权限请求。
 4. 等待默认 `1440×900` 的可缩放桌面窗口打开；游戏题面出现后，答案框会显示在窗口预览中。
@@ -46,9 +48,17 @@ XYQQuiz 是一个在 Windows 本机运行的《梦幻西游》答题辅助显示
 
 ## 自检与诊断
 
+0.5.10 包含解压目录不可写时的状态目录回退及早期启动记录，便于排查没有主日志的启动失败。
+
+若解压目录（例如受保护的桌面）禁止写入，程序会自动将配置、题库和本地补题保存在当前用户的 `%LOCALAPPDATA%\XYQQuiz\portable-state\`，保留原目录中的数据。普通可写目录继续使用便携目录；一旦使用用户目录，后续启动会沿用它。
+
+启动记录在依赖加载前就写入 `%LOCALAPPDATA%\XYQQuiz\startup-logs\`；该位置也不可写时使用 `%TEMP%\XYQQuiz\startup-logs\`。报错窗口会给出记录位置。没有 `logs\app.log` 时可检查最新启动记录或运行“一键自检.cmd”；自检报告保存到当前用户目录，不要求桌面可写。启动记录仅保存在本机，分享前请检查个人路径和错误内容。系统在程序进入 Python 之前阻止执行的情况，仍需结合系统提示排查。
+
+从使用用户目录的旧版升级时，按启动记录中的数据目录复制 `config.json`、`data` 和 `user-data`；不要只复制 EXE 所在目录。自定义的外部题库及布局位置会保留。
+
 当前版本支持“开始性能记录 / 停止性能记录”和“导出耗时报告”：正常连续答题后导出逐题及各阶段的中位数、P95。记录不包含截图、题目或答案；退出前需导出。操作与测量边界见 [性能记录说明](docs/performance-recording.md)。
 
-双击便携包中的 `一键自检.cmd`，报告会写入 `diagnostics\self-test-latest`。
+`一键自检.cmd` 将报告写入 `%LOCALAPPDATA%\XYQQuiz\diagnostics\self-test-latest\run-*`，同时记录程序退出码；该环境变量缺失时使用 `%TEMP%`。
 
 - “保存识别诊断”包含当前完整游戏画面、题目/选项裁剪、识别状态和日志尾部。点击前会显示隐私确认；分享前仍应自行检查角色名、聊天和其他个人信息。
 - “导出环境诊断”不包含游戏画面或题库正文，主要用于排查系统、配置和依赖问题。
@@ -107,13 +117,13 @@ Copy-Item config.example.json config.json
 
 ```powershell
 .venv\Scripts\python.exe -m pip install --require-hashes -r requirements-release.txt
-.\scripts\build-release.ps1 -Version 0.5.9 -Commit working-tree -AllowDevelopmentCommit
+.\scripts\build-release.ps1 -Version 0.5.10 -Commit working-tree -AllowDevelopmentCommit
 ```
 
 正式发布构建必须从干净提交运行，并传入完整 40 位 Git SHA：
 
 ```powershell
-.\scripts\build-release.ps1 -Version 0.5.9 -Commit (git rev-parse HEAD)
+.\scripts\build-release.ps1 -Version 0.5.10 -Commit (git rev-parse HEAD)
 ```
 
 产物位于 `release\`，包括 ZIP 和 SHA-256 文件。构建脚本会审计公开树和最终 ZIP，拒绝打入 `user-data\`、`diagnostics\` 或本地 `questions.json`。GitHub 的 `v*` 标签工作流会先做公开内容审计和完整测试，再使用标签对应的真实提交 SHA 构建并创建 Release。
@@ -126,7 +136,7 @@ Copy-Item config.example.json config.json
 
 ## 已知限制
 
-- Windows 10 1909（18363.657）已收到 `windows_capture.pyd / 0xC0000409` 原生捕获崩溃反馈，0.5.9 尚未修复；目标系统范围不代表所有系统和驱动组合已验收。
+- Windows 10 1909（18363.657）已收到 `windows_capture.pyd / 0xC0000409` 原生捕获崩溃反馈，0.5.10 尚未修复；目标系统范围不代表所有系统和驱动组合已验收。
 - 硬件分档已测试逻辑边界及本机读取，尚未完成多台真实低端机性能验证；线程数、内存和适配器检测不是跑分保证。
 - 游戏 UI、字体、DPI、动画遮挡或极端分辨率变化可能导致识别失败。
 - 题目不在题库、OCR 置信度不足，或正确答案无法和选项唯一匹配时，可能已显示 OCR 题目但不会画框；这是预期的安全降级。
