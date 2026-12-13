@@ -1,4 +1,4 @@
-"""Publish a verified portable ZIP, then expose its update manifest on CNB.
+"""Publish the portable ZIP and self-extractor before updating CNB metadata.
 
 Credentials are read from a private file or CNB_TOKEN, never stored in Git.
 """
@@ -8,6 +8,7 @@ import argparse
 import base64
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import re
@@ -19,7 +20,7 @@ import zipfile
 
 import httpx
 
-from xyq_quiz.updates import REPOSITORY, MANIFEST_URL, validate_manifest, version_tuple
+from xyq_quiz.updates import MAX_BYTES, REPOSITORY, MANIFEST_URL, validate_manifest, version_tuple
 
 API = "https://api.cnb.cool/pilytang/XYQQuiz"
 
@@ -33,7 +34,30 @@ def read_token(path: Path | None) -> str:
     return candidates[0]
 
 
-def prepare(package: Path, notes_path: Path) -> dict:
+def checksum_path(asset: Path) -> Path:
+    return asset.with_name(asset.name + ".sha256")
+
+
+def checked_digest(asset: Path) -> str:
+    with asset.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if checksum_path(asset).read_text(encoding="ascii").split() != [digest, asset.name]:
+        raise ValueError(f"{asset.name} SHA-256 或校验文件名不符")
+    return digest
+
+
+def setup_path(package: Path) -> Path:
+    return package.with_name(package.stem + "-Setup.exe")
+
+
+def manifest_text(manifest: dict) -> str:
+    text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    if len(text.encode("utf-8")) > MAX_BYTES:
+        raise ValueError("版本清单超过客户端大小限制")
+    return text
+
+
+def prepare(package: Path, notes_path: Path, setup: Path | None = None) -> dict:
     with zipfile.ZipFile(package) as archive:
         manifests = [name for name in archive.namelist() if name.endswith("/_internal/build-manifest.json")]
         if len(manifests) != 1:
@@ -43,17 +67,59 @@ def prepare(package: Path, notes_path: Path) -> dict:
     expected_name = f"XYQQuiz-v{version}-win10-win11-x64.zip"
     if package.name != expected_name:
         raise ValueError("安装包名称与构建版本不一致")
-    with package.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    checksum = Path(str(package) + ".sha256").read_text(encoding="ascii").split()[0]
-    if checksum != digest:
-        raise ValueError("安装包 SHA-256 校验失败")
-    return validate_manifest({"schema_version": 1, "version": version,
-        "download_url": f"{REPOSITORY}/-/releases/download/v{version}/{package.name}",
-        "sha256": digest, "notes": notes_path.read_text(encoding="utf-8")})
+    setup = setup or setup_path(package)
+    if setup.name != setup_path(package).name:
+        raise ValueError("自解压文件名称与构建版本不一致")
+    digest = checked_digest(package)
+    setup_digest = checked_digest(setup)
+    # build_sfx embeds the original ZIP verbatim. Reject a stale same-version
+    # Setup even if both independently have valid checksums.
+    with package.open("rb") as source, setup.open("rb") as binary:
+        with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as payload, \
+                mmap.mmap(binary.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            if image[:2] != b"MZ" or image.find(payload) < 0:
+                raise ValueError("自解压程序与便携 ZIP 内容不一致")
+    base = f"{REPOSITORY}/-/releases/download/v{version}/"
+    manifest = validate_manifest({
+        "schema_version": 1, "version": version,
+        "download_url": base + package.name, "sha256": digest,
+        "setup_url": base + setup.name, "setup_sha256": setup_digest,
+        "notes": notes_path.read_text(encoding="utf-8"),
+    })
+    manifest_text(manifest)
+    return manifest
 
 
-def publish(package: Path, manifest: dict, token: str, *, replace_existing: bool = False) -> None:
+def release_body(manifest: dict) -> str:
+    return (
+        f"[下载自解压包（EXE，推荐）]({manifest['setup_url']}) · "
+        f"[下载便携包（ZIP）]({manifest['download_url']})\n\n"
+        "更新前请先退出 XYQQuiz。自解压包可选择目录并保留原有数据。"
+        "使用 ZIP 时请解压到新目录。\n\n" + manifest["notes"]
+    )
+
+
+def verify_downloads(public: httpx.Client, manifest: dict) -> None:
+    for url_key, digest_key in (("download_url", "sha256"), ("setup_url", "setup_sha256")):
+        url = manifest[url_key]
+        expected = manifest[digest_key]
+        filename = url.rsplit("/", 1)[1]
+        print(f"Verifying anonymous download: {filename}", flush=True)
+        digest = hashlib.sha256()
+        with public.stream("GET", url) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
+            raise ValueError(f"{filename} 公开下载 SHA-256 不一致，未更新 latest.json")
+        sidecar = public.get(url + ".sha256")
+        sidecar.raise_for_status()
+        if sidecar.content.decode("ascii").split() != [expected, filename]:
+            raise ValueError(f"{filename} 公开校验文件不一致，未更新 latest.json")
+
+
+def publish(package: Path, setup: Path, manifest: dict, token: str, *, replace_existing: bool = False) -> None:
+    body = release_body(manifest)
     # No token in URL, command arguments, stored remote config, or console output.
     env = os.environ.copy()
     env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "2",
@@ -104,13 +170,13 @@ def publish(package: Path, manifest: dict, token: str, *, replace_existing: bool
             if response.status_code == 404:
                 response = client.post(f"{API}/-/releases", json={
                     "tag_name": tag, "target_commitish": git(root, "rev-parse", "HEAD"),
-                    "name": "XYQQuiz " + manifest["version"], "body": manifest["notes"],
+                    "name": "XYQQuiz " + manifest["version"], "body": body,
                     "draft": True, "prerelease": False, "make_latest": "false"})
             response.raise_for_status()
             release = response.json()
             release_id = release["id"]
             if release.get("draft") or replace_existing:
-                for asset in (package, Path(str(package) + ".sha256")):
+                for asset in (setup, checksum_path(setup), package, checksum_path(package)):
                     print(f"Uploading {asset.name}...", flush=True)
                     response = client.post(f"{API}/-/releases/{release_id}/asset-upload-url", json={
                         "asset_name": asset.name, "size": asset.stat().st_size,
@@ -130,18 +196,11 @@ def publish(package: Path, manifest: dict, token: str, *, replace_existing: bool
                     client.post(verify_url, params={"ttl": 0}).raise_for_status()
                 client.patch(f"{API}/-/releases/{release_id}", json={
                     "draft": False, "prerelease": False, "make_latest": "true",
-                    "name": "XYQQuiz " + manifest["version"], "body": manifest["notes"]}).raise_for_status()
-        # Verify the public package before changing the version-discovery pointer.
+                    "name": "XYQQuiz " + manifest["version"], "body": body}).raise_for_status()
+        # Both generations of clients must have a working link before discovery.
         with httpx.Client(follow_redirects=True, timeout=60) as public:
-            print("Verifying anonymous package download...", flush=True)
-            digest = hashlib.sha256()
-            with public.stream("GET", manifest["download_url"]) as response:
-                response.raise_for_status()
-                for chunk in response.iter_bytes():
-                    digest.update(chunk)
-            if digest.hexdigest() != manifest["sha256"]:
-                raise ValueError("公开下载 SHA-256 不一致，未更新 latest.json")
-        latest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            verify_downloads(public, manifest)
+        latest_path.write_bytes(manifest_text(manifest).encode("utf-8"))
         print("Publishing latest.json...", flush=True)
         git(root, "add", "latest.json")
         if git(root, "diff", "--cached", "--name-only"):
@@ -156,6 +215,7 @@ def publish(package: Path, manifest: dict, token: str, *, replace_existing: bool
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", type=Path, required=True)
+    parser.add_argument("--setup", type=Path, help="Defaults to the matching -Setup.exe next to the ZIP")
     parser.add_argument("--notes", type=Path, required=True)
     parser.add_argument("--token-file", type=Path)
     parser.add_argument("--prepare-only", action="store_true")
@@ -163,11 +223,12 @@ def main():
                         help="Explicitly replace same-version release assets; back up the previous package first")
     args = parser.parse_args()
     try:
-        manifest = prepare(args.package, args.notes)
+        setup = args.setup or setup_path(args.package)
+        manifest = prepare(args.package, args.notes, setup)
         output = args.package.parent / f"latest-{manifest['version']}.json"
-        output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        output.write_bytes(manifest_text(manifest).encode("utf-8"))
         if not args.prepare_only:
-            publish(args.package, manifest, read_token(args.token_file), replace_existing=args.replace_existing)
+            publish(args.package, setup, manifest, read_token(args.token_file), replace_existing=args.replace_existing)
         print(f"{'Prepared' if args.prepare_only else 'Published and verified'}: {manifest['version']}")
         print(f"Manifest: {output}")
         return 0

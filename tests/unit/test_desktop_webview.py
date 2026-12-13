@@ -59,6 +59,10 @@ class FakeWindow:
     def show(self) -> None:
         self.calls.append("show")
 
+    def minimize(self) -> None:
+        self.calls.append("minimize")
+        self.events.minimized.emit()
+
     def restore(self) -> None:
         self.calls.append("restore")
 
@@ -70,6 +74,18 @@ class FakeWindow:
         if not self._destroyed:
             self._destroyed = True
             self.events.closed.emit()
+
+
+def test_overlay_minimizes_only_the_running_desktop_window():
+    controller = WebViewDesktopController()
+    assert not controller.request_minimize()
+    window = FakeWindow()
+    controller._bind_window(window)
+    window.events.shown.emit()
+    assert controller.request_minimize()
+    assert window.calls == ["minimize"] and controller._window_minimized
+    assert controller.request_focus()
+    assert window.calls == ["minimize", "restore", "show"]
 
 
 class FakeWebview:

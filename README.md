@@ -1,8 +1,18 @@
 # XYQQuiz
 
-XYQQuiz 是一个在 Windows 本机运行的《梦幻西游》答题辅助显示工具，支持科举和教师节“看图说话”。它通过 Windows Graphics Capture 读取游戏窗口，在独立桌面窗口中显示实时预览，并根据题库和当前选项框出候选答案。
+XYQQuiz 是一个在 Windows 本机运行的《梦幻西游》答题辅助显示工具，支持科举和教师节“看图说话”。它通过 Windows Graphics Capture 读取游戏窗口，根据题库和当前选项框出候选答案。可以在独立桌面窗口中查看实时预览，也可以开启精简模式，只在游戏上方显示答案框。
+
+**[下载 0.5.11 自解压包（推荐）](https://cnb.cool/pilytang/XYQQuiz/-/releases/download/v0.5.11/XYQQuiz-v0.5.11-win10-win11-x64-Setup.exe)** · [下载便携 ZIP](https://cnb.cool/pilytang/XYQQuiz/-/releases/download/v0.5.11/XYQQuiz-v0.5.11-win10-win11-x64.zip) · [GitHub Release 与校验文件](https://github.com/PilyTang/XYQQuiz/releases/tag/v0.5.11)
 
 > 本项目不会自动点击、不会向游戏发送输入、不会读取游戏进程内存，也不会注入游戏或在游戏窗口内绘制。请自行确认并遵守游戏规则。
+
+## 精简模式
+
+在右侧点击 **精简模式 · 在游戏上框选**，桌面助手会暂停预览并最小化。切回游戏后，独立的 Windows 透明窗口只显示红色答案框。实线表示高可信，虚线表示候选。框内和边框都允许鼠标穿透，选择答案仍由你操作。
+
+从任务栏还原助手，点击 **退出精简模式 · 返回预览** 即可恢复原界面。每次启动默认使用原预览模式。使用外部浏览器时需自行最小化浏览器。游戏失去焦点、最小化、窗口尺寸与画面不符或失去可靠题面时隐藏答案框。请用窗口化游戏测试，独占全屏、不同缩放比例及多设备效果尚待实机验证。
+
+标准模式并行查找活动标题、比对候选图标，低配模式保持串行。两种模式都按需准备图标模板，识别完成后及时通知界面。开发验证范围和速度对照见 [精简模式与识别耗时](docs/game-overlay-trial.md)。
 
 ## 功能
 
@@ -26,13 +36,15 @@ XYQQuiz 是一个在 Windows 本机运行的《梦幻西游》答题辅助显示
 - 支持单实例启动、端口冲突提示、题库原子更新和一键退出。
 - 可按需保存识别诊断或不含游戏画面的环境诊断。
 
-当前版本为 `0.5.10`：新增畅玩服会试独立布局并保留时间服兼容；修复解压目录禁止写入时的初始化失败，增加依赖加载前的启动记录。内置文字记录仍为 3,166 条、教师节图标 449 条。详见 [0.5.10 更新说明](docs/releases/v0.5.10.md)。Windows 11 x64 已验证；Windows 10 1903 及以上 x64 为目标兼容范围，尚未完成全面实机验证。
+当前版本 `0.5.11` 新增精简模式、自解压安装与原地更新，并优化科举和教师节识别速度。内置文字记录仍为 3,166 条、教师节图标 449 条。详见 [0.5.11 更新说明](docs/releases/v0.5.11.md)。Windows 11 x64 已验证，Windows 10 1903 及以上 x64 为目标兼容范围，尚未完成全面实机验证。
 
 原有时间服和自定义布局优先，未匹配时再尝试畅玩服会试布局；旧配置和题库无需修改。畅玩服短选项使用独立取字范围，匹配证据不足时仍只提示候选或不画框；已完成反馈截图回放，尚未完成活动现场连续答题验收。
 
 ## 直接使用 Windows 便携版
 
-1. 获取 `XYQQuiz-v0.5.10-win10-win11-x64.zip` 和同名 `.sha256`。
+推荐使用[可选路径的自解压程序](docs/self-extractor.md)。退出旧版后，双击 `XYQQuiz-v0.5.11-win10-win11-x64-Setup.exe` 选择目录。识别到旧版时默认原地更新，否则优先使用 `D:\XYQQuiz`。如果原来在 C 盘无法启动，可以改选其他可写目录，并按需勾选复制旧版数据。安装完成后打开程序目录，双击 `XYQQuiz.exe`。下列步骤适用于 ZIP。
+
+1. 获取 `XYQQuiz-v0.5.11-win10-win11-x64.zip` 和同名 `.sha256`。
 2. 完整解压到一个新目录，不要直接在压缩包里运行。
 3. 双击 `XYQQuiz.exe`，首次捕获时允许 UAC 管理员权限请求。
 4. 等待默认 `1440×900` 的可缩放桌面窗口打开；游戏题面出现后，答案框会显示在窗口预览中。
@@ -48,7 +60,7 @@ XYQQuiz 是一个在 Windows 本机运行的《梦幻西游》答题辅助显示
 
 ## 自检与诊断
 
-0.5.10 包含解压目录不可写时的状态目录回退及早期启动记录，便于排查没有主日志的启动失败。
+从 0.5.10 起，程序支持解压目录不可写时的状态目录回退及早期启动记录，便于排查没有主日志的启动失败。
 
 若解压目录（例如受保护的桌面）禁止写入，程序会自动将配置、题库和本地补题保存在当前用户的 `%LOCALAPPDATA%\XYQQuiz\portable-state\`，保留原目录中的数据。普通可写目录继续使用便携目录；一旦使用用户目录，后续启动会沿用它。
 
@@ -117,26 +129,29 @@ Copy-Item config.example.json config.json
 
 ```powershell
 .venv\Scripts\python.exe -m pip install --require-hashes -r requirements-release.txt
-.\scripts\build-release.ps1 -Version 0.5.10 -Commit working-tree -AllowDevelopmentCommit
+.\scripts\build-release.ps1 -Version 0.5.11 -Commit working-tree -AllowDevelopmentCommit
 ```
 
 正式发布构建必须从干净提交运行，并传入完整 40 位 Git SHA：
 
 ```powershell
-.\scripts\build-release.ps1 -Version 0.5.10 -Commit (git rev-parse HEAD)
+.\scripts\build-release.ps1 -Version 0.5.11 -Commit (git rev-parse HEAD)
 ```
 
-产物位于 `release\`，包括 ZIP 和 SHA-256 文件。构建脚本会审计公开树和最终 ZIP，拒绝打入 `user-data\`、`diagnostics\` 或本地 `questions.json`。GitHub 的 `v*` 标签工作流会先做公开内容审计和完整测试，再使用标签对应的真实提交 SHA 构建并创建 Release。
+产物位于 `release\`，包括 ZIP、自解压 EXE 和各自的 SHA-256 文件。构建脚本会审计公开树和最终 ZIP，拒绝打入 `user-data\`、`diagnostics\` 或本地 `questions.json`。GitHub 的 `v*` 标签工作流会先做公开内容审计和完整测试，再使用标签对应的真实提交 SHA 构建并创建 Release。后续 GitHub Release 和 CNB 同时提供两种格式和各自的校验文件。
 
 ## 更新与升级
 
 默认会后台匿名检查软件新版本，每天最多一次，可在“软件更新”中关闭。首次打开界面检查发现新版会居中提示，可选择下载或稍后再说，本次打开不重复弹出。软件更新与题库更新相互独立，说明见 [CNB 更新与发布](docs/cnb-updates.md)。界面中的“更新题库”分别获取网易科举数据和教师节官方图标，完整校验后原子切换；失败时保留当前可用题库。教师节独立补充库不受官方更新覆盖，更新题库不会升级程序。
 
-升级程序时请解压到全新目录，再按需复制旧目录中的 `config.json`、`data`、`user-data`、`logs` 和 `diagnostics`。不要把新版 EXE 或 `_internal` 覆盖到旧目录。
+新版客户端优先下载 CNB 自解压包。0.5.10 的更新按钮仍下载 ZIP，也可在提供两种格式的发布页手动选择 EXE。请核对所选文件对应的 SHA-256，先退出旧程序，再按格式更新。
+
+- **自解压 EXE**　运行 `*-Setup.exe`，确认原程序目录后点击“覆盖更新”。需要更换目录时可勾选复制旧版数据。
+- **便携 ZIP**　完整解压到全新目录，再按需复制旧目录中的 `config.json`、`data`、`user-data`、`logs` 和 `diagnostics`。不要手动把新版 `XYQQuiz.exe` 或 `_internal` 覆盖到旧目录。
 
 ## 已知限制
 
-- Windows 10 1909（18363.657）已收到 `windows_capture.pyd / 0xC0000409` 原生捕获崩溃反馈，0.5.10 尚未修复；目标系统范围不代表所有系统和驱动组合已验收。
+- Windows 10 1909（18363.657）已收到 `windows_capture.pyd / 0xC0000409` 原生捕获崩溃反馈，0.5.11 尚未修复。目标系统范围不代表所有系统和驱动组合已验收。
 - 硬件分档已测试逻辑边界及本机读取，尚未完成多台真实低端机性能验证；线程数、内存和适配器检测不是跑分保证。
 - 游戏 UI、字体、DPI、动画遮挡或极端分辨率变化可能导致识别失败。
 - 题目不在题库、OCR 置信度不足，或正确答案无法和选项唯一匹配时，可能已显示 OCR 题目但不会画框；这是预期的安全降级。

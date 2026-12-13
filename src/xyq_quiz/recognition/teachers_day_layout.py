@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -10,10 +11,28 @@ from xyq_quiz.capture.models import Rect
 from xyq_quiz.recognition.models import ActivityKind, DetectedLayout
 
 
+# One extra worker for the independent OpenCV title scans in standard mode.
+# No OCR session, template cache or detection state crosses this boundary.
+_TITLE_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="xyq-title")
+
+
+def _title_peaks(analysis, template):
+    h, w = template.shape
+    response = cv2.matchTemplate(analysis, template, cv2.TM_CCOEFF_NORMED)
+    peaks = []
+    for _ in range(3):
+        _, score, _, (x, y) = cv2.minMaxLoc(response)
+        if not np.isfinite(score) or score < .40:
+            break
+        peaks.append((x, y))
+        response[max(0,y-h):y+h+1,max(0,x-w):x+w+1] = -1
+    return peaks
+
+
 class TeacherLayoutDetector:
     """Find the dialog itself; desktop size does not determine dialog scale."""
 
-    def __init__(self, profile_path: Path) -> None:
+    def __init__(self, profile_path: Path, *, parallel_search: bool = False) -> None:
         path = Path(profile_path)
         self.profile = json.loads(path.read_text(encoding="utf-8"))
         self.templates = {}
@@ -26,6 +45,7 @@ class TeacherLayoutDetector:
         self.suspected = False
         self._last = None
         self._scaled_templates = {}
+        self._parallel_search = parallel_search
 
     def _template(self, template, sx, sy):
         width, height = max(3, round(template.shape[1]*sx)), max(3, round(template.shape[0]*sy))
@@ -70,27 +90,30 @@ class TeacherLayoutDetector:
         old_factor = min(1., 1280 / gray.shape[1])
         factor = min(1., 640 / gray.shape[1])
         analysis = cv2.resize(gray, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA) if factor < 1 else gray
-        matches = []
+        searches = []
         for scale in (.5, .6, .7, .8, .9, 1., 1.1, 1.2, 1.35, 1.5, 1.75, 2.):
             native_scale = scale / old_factor
             template = self._template(self.templates["title"], native_scale*factor, native_scale*factor)
             h, w = template.shape
             if h > analysis.shape[0] or w > analysis.shape[1]:
                 continue
-            response = cv2.matchTemplate(analysis, template, cv2.TM_CCOEFF_NORMED)
-            # Retain several peaks so an unrelated small label cannot hide
-            # the real title after downsampling.
-            for _ in range(3):
-                _, score, _, (x, y) = cv2.minMaxLoc(response)
-                if not np.isfinite(score) or score < .40:
-                    break
+            searches.append((native_scale, template))
+        # Always refine peaks in original scale order, independent of scheduling.
+        pending = {
+            i: _TITLE_WORKER.submit(_title_peaks, analysis, template)
+            for i, (_, template) in enumerate(searches) if self._parallel_search and i % 2
+        }
+        matches = []
+        for i, (native_scale, template) in enumerate(searches):
+            h, w = template.shape
+            peaks = pending[i].result() if i in pending else _title_peaks(analysis, template)
+            for x, y in peaks:
                 margin = 8 / factor
                 left, top = x/factor, y/factor
                 bounds = (left-margin, top-margin, left+w/factor+margin, top+h/factor+margin)
                 for refinement in (.95, 1., 1.05):
                     fine_scale = native_scale * refinement
                     matches.append(self._find(gray, self.templates["title"], fine_scale, fine_scale, bounds))
-                response[max(0,y-h):y+h+1,max(0,x-w):x+w+1] = -1
         return sorted(matches, reverse=True)[:4]
 
     def detect(self, frame: np.ndarray) -> DetectedLayout | None:

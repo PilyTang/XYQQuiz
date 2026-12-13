@@ -1,6 +1,6 @@
 param(
     [string]$Python = ".\.venv\Scripts\python.exe",
-    [string]$Version = "0.5.10",
+    [string]$Version = "0.5.11",
     [string]$Commit = "",
     [string]$OutputDirectory = ".\release",
     [switch]$AllowDevelopmentCommit
@@ -186,6 +186,8 @@ try {
     Assert-NoPrivateZipEntries $ZipPath $PackageName
     $Hash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -LiteralPath "$ZipPath.sha256" -Value "$Hash  $([System.IO.Path]::GetFileName($ZipPath))" -Encoding ascii
+    & $PythonPath ".\scripts\build_sfx.py" $ZipPath
+    if ($LASTEXITCODE -ne 0) { throw "Self-extractor build failed with exit code $LASTEXITCODE" }
 
     $ExpandedBytes = (Get-ChildItem -LiteralPath $PackageRoot -File -Recurse | Measure-Object -Property Length -Sum).Sum
     $ArchiveBytes = (Get-Item -LiteralPath $ZipPath).Length

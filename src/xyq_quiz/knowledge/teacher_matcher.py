@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -13,6 +14,7 @@ from xyq_quiz.recognition.models import ConfidenceLevel
 
 
 MATCHER_VERSION = "teachers-day-option-score-margin-3"
+_ICON_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="xyq-icon")
 
 
 def _near_name(left: str, right: str) -> bool:
@@ -34,8 +36,11 @@ def _feature(image: np.ndarray) -> np.ndarray:
     return np.concatenate((.85 * _unit(small), .15 * _unit(edge)))
 
 
-def _correlation(left: np.ndarray, right: np.ndarray) -> float:
-    return float(np.dot(_unit(left), _unit(right)))
+def _detail(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    inset = max(1, round(min(image.shape[:2]) * .07))
+    gray = cv2.cvtColor(image[inset:-inset, inset:-inset], cv2.COLOR_BGR2GRAY)
+    edge = cv2.Laplacian(cv2.GaussianBlur(gray, (3, 3), 0), cv2.CV_32F)
+    return _unit(gray), _unit(edge)
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,8 +59,9 @@ class TeacherMatch:
 class TeacherIconMatcher:
     """Use image evidence AND the actual options; never force a four-way choice."""
 
-    def __init__(self, bank: TeacherBankSnapshot) -> None:
+    def __init__(self, bank: TeacherBankSnapshot, *, parallel: bool = False) -> None:
         self.bank = bank
+        self._parallel = parallel
         self._features = np.stack([_feature(image) for image in bank.images])
         self._image_variants = []
         self._body_indexes = []
@@ -76,23 +82,26 @@ class TeacherIconMatcher:
             self._image_variants.append(tuple(variants))
         self._body_features = np.stack(body_features) if body_features else None
 
-    @lru_cache(maxsize=4)
-    def _templates(self, nominal: int):
-        prepared = []
-        for images in self._image_variants:
+        # Keep only shortlisted skills. The cache belongs to this bank and
+        # does not pin a previous matcher when the user updates the library.
+        renditions = tuple(self._image_variants)
+
+        @lru_cache(maxsize=96)
+        def templates(index: int, nominal: int):
             variants = []
-            for image in images:
+            for image in renditions[index]:
                 for side in range(max(8, nominal - 3), nominal + 4):
                     scale = side / max(image.shape[:2])
                     size = (max(8, round(image.shape[1] * scale)), max(8, round(image.shape[0] * scale)))
                     template = cv2.resize(image, size, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
-                    variants.append(template)
-            prepared.append(tuple(variants))
-        return tuple(prepared)
+                    variants.append((template, *_detail(template)))
+            return tuple(variants)
 
-    def _score(self, query: np.ndarray, variants) -> float:
+        self._templates = templates
+
+    def _score(self, query: np.ndarray, variants, details: dict) -> float:
         best = -1.0
-        for template in variants:
+        for template, body_ref, edge_ref in variants:
             height, width = template.shape[:2]
             if height > query.shape[0] or width > query.shape[1]:
                 continue
@@ -100,14 +109,12 @@ class TeacherIconMatcher:
             _, color, _, (x, y) = cv2.minMaxLoc(response)
             if not np.isfinite(color):
                 continue
-            candidate = query[y:y+height, x:x+width]
-            inset = max(1, round(min(height, width) * .07))
-            a = cv2.cvtColor(candidate[inset:-inset, inset:-inset], cv2.COLOR_BGR2GRAY)
-            b = cv2.cvtColor(template[inset:-inset, inset:-inset], cv2.COLOR_BGR2GRAY)
-            body = _correlation(a, b)
-            a_edge = cv2.Laplacian(cv2.GaussianBlur(a, (3, 3), 0), cv2.CV_32F)
-            b_edge = cv2.Laplacian(cv2.GaussianBlur(b, (3, 3), 0), cv2.CV_32F)
-            edge = _correlation(a_edge, b_edge)
+            key = x, y, width, height
+            if key not in details:
+                details[key] = _detail(query[y:y+height, x:x+width])
+            body_query, edge_query = details[key]
+            body = float(np.dot(body_query, body_ref))
+            edge = float(np.dot(edge_query, edge_ref))
             best = max(best, .55 * color + .30 * body + .15 * edge)
         return max(0.0, best)
 
@@ -160,7 +167,6 @@ class TeacherIconMatcher:
             return reject("技能图标为空或不完整")
         # Layout crops include a three-reference-pixel guard around the icon.
         nominal = max(8, round(min(icon.shape[:2]) / 1.15))
-        templates = self._templates(nominal)
         inner = max(1, round(nominal * .075))
         query_feature = _feature(icon[inner:-inner, inner:-inner])
         coarse = self._features @ query_feature
@@ -177,7 +183,20 @@ class TeacherIconMatcher:
                 for name, indexes in self.bank.by_name.items():
                     if _near_name(name, option):
                         selected.update(indexes)
-        scores = {index: self._score(icon, templates[index]) for index in selected}
+        def score_subset(indices):
+            # Only this query can reuse details at identical coordinates.
+            details = {}
+            return {i: self._score(icon, self._templates(i, nominal), details) for i in indices}
+
+        if self._parallel and len(selected) > 1:
+            order = list(selected)
+            other = _ICON_WORKER.submit(score_subset, order[::2])
+            scores = score_subset(order[1::2])
+            scores.update(other.result())
+            # Preserve tie-breaking, including the order of diagnostic candidates.
+            scores = {i: scores[i] for i in order}
+        else:
+            scores = score_subset(selected)
         ranked = sorted(scores, key=scores.get, reverse=True)
         candidates = tuple((self.bank.records[index].name, round(scores[index] * 100, 2)) for index in ranked[:5])
         # With a hidden option, require an exact visible label. Approximate

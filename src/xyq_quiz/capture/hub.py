@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from concurrent.futures import Future
 import threading
 
 from xyq_quiz.capture.models import CapturedFrame
@@ -24,6 +25,21 @@ class LatestFrameHub:
     def snapshot(self) -> CapturedFrame | None:
         with self._condition:
             return self._latest
+
+    def notify_completion(self, _future: Future) -> None:
+        with self._condition:
+            self._condition.notify_all()
+
+    def wait_after_or_done(self, frame_id: int, future: Future, timeout: float) -> CapturedFrame | None:
+        """Wake the coordinator on OCR completion. A newer frame still wins."""
+        with self._condition:
+            self._condition.wait_for(
+                lambda: future.done() or (
+                    self._latest is not None and self._latest.frame_id > frame_id
+                ),
+                timeout=timeout,
+            )
+        return self.wait_after(frame_id, timeout=0)
 
     def wait_after(self, frame_id: int, timeout: float) -> CapturedFrame | None:
         with self._condition:

@@ -90,11 +90,17 @@ jobs:
           if ($SelfTestProcess.ExitCode -ne 0 -or -not $SelfTest.ok) {
             throw "Frozen self-test failed (exit code $($SelfTestProcess.ExitCode)); see check details above"
           }
-          $ZipPath = (Resolve-Path -LiteralPath ".\release\XYQQuiz-v$Version-win10-win11-x64.zip").Path
-          $ExpectedHash = ((Get-Content -Raw -LiteralPath "$ZipPath.sha256").Trim() -split "\s+")[0]
-          $ActualHash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($ActualHash -ne $ExpectedHash) {
-            throw "Release ZIP SHA-256 does not match its checksum file"
+          $Base = ".\release\XYQQuiz-v$Version-win10-win11-x64"
+          foreach ($Package in @("$Base-Setup.exe", "$Base.zip")) {
+            $Expected = (Get-Content -Raw -LiteralPath "$Package.sha256").Trim() -split "\s+"
+            $ActualHash = (Get-FileHash -LiteralPath $Package -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($Expected.Count -ne 2 -or $ActualHash -ne $Expected[0] -or $Expected[1] -ne [IO.Path]::GetFileName($Package)) {
+              throw "Release package does not match its checksum file: $Package"
+            }
+          }
+          if ($Version -match '^\d+\.\d+\.\d+$') {
+            python scripts/publish_cnb.py --prepare-only --package "$Base.zip" --setup "$Base-Setup.exe" --notes "docs/releases/v$Version.md"
+            if ($LASTEXITCODE -ne 0) { throw "Release ZIP and Setup verification failed" }
           }
 
       - name: Create GitHub Release
@@ -104,6 +110,8 @@ jobs:
         run: |
           $Version = $env:GITHUB_REF_NAME.Substring(1)
           $Assets = @(
+            (Resolve-Path -LiteralPath ".\release\XYQQuiz-v$Version-win10-win11-x64-Setup.exe").Path,
+            (Resolve-Path -LiteralPath ".\release\XYQQuiz-v$Version-win10-win11-x64-Setup.exe.sha256").Path,
             (Resolve-Path -LiteralPath ".\release\XYQQuiz-v$Version-win10-win11-x64.zip").Path,
             (Resolve-Path -LiteralPath ".\release\XYQQuiz-v$Version-win10-win11-x64.zip.sha256").Path
           )
@@ -132,5 +140,5 @@ jobs:
             Write-Host "CNB update channel accepts stable releases only."
             exit 0
           }
-          python scripts/publish_cnb.py --package "release/XYQQuiz-v$Version-win10-win11-x64.zip" --notes "docs/releases/v$Version.md"
+          python scripts/publish_cnb.py --package "release/XYQQuiz-v$Version-win10-win11-x64.zip" --setup "release/XYQQuiz-v$Version-win10-win11-x64-Setup.exe" --notes "docs/releases/v$Version.md"
           if ($LASTEXITCODE -ne 0) { throw "CNB publication failed" }

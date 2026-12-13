@@ -175,6 +175,20 @@ class WebViewDesktopController:
             _LOGGER.exception("XYQQuiz desktop window activation failed")
             return False
 
+    def request_minimize(self) -> bool:
+        """Leave the capture and answer overlay running independently."""
+        with self._state_lock:
+            if (self._fallback_active or self._close_requested or self._window_closed
+                    or not self._window_shown or self._window is None):
+                return False
+            window = self._window
+        try:
+            window.minimize()
+            return True
+        except Exception:
+            _LOGGER.exception("Cannot minimize the assistant window")
+            return False
+
     def request_close(self) -> None:
         """Request both the native window and Uvicorn server to stop."""
 

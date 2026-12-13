@@ -12,6 +12,51 @@ def manifest(version="0.9.0"):
             "sha256": "a" * 64, "download_url": f"{REPOSITORY}/-/releases/download/v{version}/XYQQuiz-v{version}-win10-win11-x64.zip"}
 
 
+def dual_manifest():
+    legacy = manifest()
+    return {**legacy, "setup_url": legacy["download_url"].removesuffix(".zip") + "-Setup.exe",
+            "setup_sha256": "b" * 64}
+
+
+@pytest.mark.asyncio
+async def test_setup_preferred_in_ui_while_wire_and_cache_retain_zip(tmp_path):
+    wire = dual_manifest()
+    path = tmp_path / "check.json"
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=wire))
+    result = await UpdateChecker(path, transport=transport).check(manual=True)
+    assert result["available"]
+    assert result["latest"]["download_url"] == wire["setup_url"]
+    assert result["latest"]["sha256"] == wire["setup_sha256"]
+    saved = json.loads(path.read_text(encoding="utf-8"))["latest"]
+    assert saved == wire
+    assert {key: saved[key] for key in manifest()} == manifest()
+    assert UpdateChecker(path).snapshot()["latest"] == result["latest"]
+
+
+@pytest.mark.parametrize("fields", [
+    {"setup_url": None}, {"setup_sha256": None}, {"setup_sha256": "oops"},
+    {"setup_url": "https://example.com/XYQQuiz-v0.9.0-win10-win11-x64-Setup.exe"},
+    {"setup_url": dual_manifest()["setup_url"].replace("0.9.0", "0.9.1")},
+    {"setup_url": dual_manifest()["setup_url"] + "?other"},
+    {"setup_url": manifest()["download_url"]},
+    {"download_url": dual_manifest()["setup_url"]},
+])
+def test_setup_fields_reject_mismatched_or_incomplete_assets(fields):
+    with pytest.raises(ValueError):
+        validate_manifest({**dual_manifest(), **fields})
+
+
+def test_zip_only_and_setup_only_require_the_exact_release_filename():
+    assert validate_manifest(manifest()) == manifest()
+    setup_only = {**manifest(), "download_url": dual_manifest()["setup_url"]}
+    assert validate_manifest(setup_only) == setup_only
+    for key in ("setup_url", "setup_sha256"):
+        with pytest.raises(ValueError):
+            validate_manifest({**manifest(), key: dual_manifest()[key]})
+    with pytest.raises(ValueError):
+        validate_manifest({**manifest(), "download_url": manifest()["download_url"][:-4] + ".exe"})
+
+
 @pytest.mark.asyncio
 async def test_daily_cache_survives_restart_and_manual_bypasses(tmp_path):
     calls = []

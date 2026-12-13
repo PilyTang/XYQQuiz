@@ -52,6 +52,7 @@ from xyq_quiz.capture.service import CaptureService
 from xyq_quiz.capture.video import LatestVideoHub
 from xyq_quiz.config import AppConfig
 from xyq_quiz.diagnostics import DiagnosticWriter, EnvironmentDiagnosticWriter
+from xyq_quiz.desktop.game_overlay import GameOverlay
 from xyq_quiz.desktop.webview import (
     DesktopRunMode,
     DesktopUnavailable,
@@ -535,11 +536,15 @@ def build_services(
     teacher_bank = recover_teacher_bank(
         config.data_dir / "teachers_day", paths.default_data_dir / "teachers_day",
     )
-    teacher_matcher = TeacherIconMatcher(teacher_bank) if teacher_bank else None
+    parallel = not config.performance.low_resource_mode
+    teacher_matcher = TeacherIconMatcher(teacher_bank, parallel=parallel) if teacher_bank else None
     teacher_detector = None
     for base in (config.data_dir, paths.default_data_dir):
         try:
-            teacher_detector = TeacherLayoutDetector(base / "layouts" / "teachers-day.json")
+            teacher_detector = TeacherLayoutDetector(
+                base / "layouts" / "teachers-day.json",
+                parallel_search=parallel,
+            )
             break
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -598,11 +603,13 @@ def build_services(
         runtime=runtime,
         capture=capture,
         coordinator=coordinator,
+        game_overlay=GameOverlay(coordinator.game_hint),
         pipeline=pipeline,
         updater=QuestionBankUpdater(config.data_dir),
         updates=UpdateChecker(paths.user_data_dir / "update-check.json"),
         teacher_updater=TeacherBankUpdater(config.data_dir / "teachers_day"),
         teacher_bank=teacher_bank,
+        parallel_icon_match=parallel,
         match_config=config.match,
         local_question_store=local_question_store,
         official_bank=current.question_bank,
@@ -805,6 +812,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                     note_startup("services-ready")
                     if desktop_controller is not None:
+                        services.minimize = desktop_controller.request_minimize
                         def preview_visibility_changed(visible: bool) -> None:
                             services.preview_owner_visible = visible
                             callback = getattr(services.capture, "set_preview_owner_visible", None)

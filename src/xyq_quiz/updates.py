@@ -24,23 +24,43 @@ def version_tuple(value: str) -> tuple[int, int, int]:
     return tuple(map(int, value.split(".")))
 
 
+def _validate_asset(value: dict, url_key: str, hash_key: str, expected: str) -> dict:
+    if value.get(url_key) != expected:
+        raise ValueError("下载地址不属于项目发行版")
+    digest = value.get(hash_key)
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("校验值格式不正确")
+    return {url_key: expected, hash_key: digest}
+
+
 def validate_manifest(value: object) -> dict:
     if not isinstance(value, dict) or value.get("schema_version") != 1:
         raise ValueError("版本信息格式不正确")
     version = value.get("version")
     version_tuple(version)
-    filename = f"XYQQuiz-v{version}-win10-win11-x64.zip"
-    expected = f"{REPOSITORY}/-/releases/download/v{version}/{filename}"
-    if value.get("download_url") != expected:
-        raise ValueError("下载地址不属于项目发行版")
-    digest = value.get("sha256", "")
-    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-        raise ValueError("校验值格式不正确")
+    base = f"{REPOSITORY}/-/releases/download/v{version}/XYQQuiz-v{version}-win10-win11-x64"
+    # The original clients require this exact ZIP URL. Keep the wire format
+    # and local cache readable even after the UI moves to Setup.
+    setup = base + "-Setup.exe"
+    has_setup_fields = "setup_url" in value or "setup_sha256" in value
+    primary = setup if not has_setup_fields and value.get("download_url") == setup else base + ".zip"
+    assets = _validate_asset(value, "download_url", "sha256", primary)
+    if has_setup_fields:
+        assets.update(_validate_asset(value, "setup_url", "setup_sha256", setup))
     notes = value.get("notes", "")
     if not isinstance(notes, str) or len(notes) > 8000:
         raise ValueError("更新说明过长")
-    return {"schema_version": 1, "version": version, "download_url": expected,
-            "sha256": digest, "notes": notes}
+    return {"schema_version": 1, "version": version, **assets, "notes": notes}
+
+
+def _client_download(manifest: dict | None) -> dict | None:
+    if manifest is None:
+        return None
+    selected = manifest.copy()
+    if "setup_url" in selected:
+        selected["download_url"] = selected.pop("setup_url")
+        selected["sha256"] = selected.pop("setup_sha256")
+    return selected
 
 
 class UpdateChecker:
@@ -73,7 +93,7 @@ class UpdateChecker:
         available = bool(self.latest and version_tuple(self.latest["version"]) > version_tuple(__version__))
         return {"current_version": __version__, "enabled": self.enabled,
                 "checked_at": self.checked_at, "attempted_at": self.attempted_at,
-                "latest": self.latest, "available": available, "error": self.error,
+                "latest": _client_download(self.latest), "available": available, "error": self.error,
                 "status": "unavailable" if self.error else (
                     "available" if available else "current" if self.latest else "unchecked")}
 

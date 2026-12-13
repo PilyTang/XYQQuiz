@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>梦幻西游答题助手</title>
-    <link rel="stylesheet" href="/app.css?v=0.5.6-update-prompt">
+    <link rel="stylesheet" href="/app.css?v=game-overlay-1">
   </head>
   <body>
     <main class="app-shell">
@@ -24,6 +24,8 @@
             <button id="backendSettingsButton" class="icon-button" type="button" title="性能设置" aria-label="打开性能设置" disabled>⚙</button>
           </div>
         </header>
+        <button id="gameOverlayButton" type="button" aria-pressed="false" aria-describedby="gameOverlayHint" disabled>精简模式 · 在游戏上框选</button>
+        <p id="gameOverlayHint" class="panel-help" role="status">开启后自动最小化，答案框不拦截点击。</p>
         <button id="previewPauseButton" type="button" class="secondary" aria-pressed="false">暂停预览（识别继续）</button>
         <dl class="status-grid">
           <div class="wide"><dt>当前活动</dt><dd id="activityKind">等待答题界面</dd></div>
@@ -162,13 +164,13 @@
         </div>
         <p id="softwareUpdateMessage" class="dialog-help"></p>
         <pre id="softwareUpdateDialogNotes" class="update-dialog-notes"></pre>
-        <p class="dialog-help">下载后请解压到新目录运行。稍后也可从右侧“软件更新”中下载。</p>
+        <p id="softwareUpdateInstructions" class="dialog-help"></p>
         <div class="dialog-actions">
           <button type="submit" class="secondary" value="later" autofocus>稍后再说</button>
           <a id="softwareUpdateDialogDownload" class="update-download-button" target="_blank" rel="noopener noreferrer">下载新版</a>
         </div>
       </form>
     </dialog>
-    <script src="/app.js?v=local-diagnostics-1" defer></script>
+    <script src="/app.js?v=game-overlay-1" defer></script>
   </body>
 </html>

@@ -21,6 +21,7 @@ from xyq_quiz.capture.models import (
     CapturePhase,
     CaptureStatus,
     Rect,
+    WindowTarget,
 )
 from xyq_quiz.recognition.models import (
     ActivityKind,
@@ -362,6 +363,45 @@ def test_teacher_transitions_discard_inflight_results(transition):
         pipeline.gates[1].set()
         pipeline.gates[2].set()
         coordinator.stop()
+
+
+def test_overlay_disappears_while_remapping_or_losing_target():
+    capture, hub, detector, pipeline, store, coordinator = make_coordinator(SecondCallGatedPipeline())
+    target = WindowTarget(120, "", 45, "game", "game-window", Rect(0, 0, 36, 12))
+    capture._status = CaptureStatus(CapturePhase.CAPTURING, target)
+    coordinator.start()
+    try:
+        publish_detected(hub, detector, frame(1, 3))
+        assert coordinator.game_hint() is None
+        publish_detected(hub, detector, frame(2, 3))
+        wait_until(lambda: coordinator.game_hint() is not None)
+        hint = coordinator.game_hint()
+        assert (hint.hwnd, hint.pid, hint.frame_size) == (120, 45, (36, 12))
+        assert hint.rect == store.snapshot().overlay
+        publish_detected(hub, detector, frame_with_option_change(3, 3, 1))
+        wait_until(lambda: coordinator.game_hint() is None)
+        publish_detected(hub, detector, frame_with_option_change(4, 3, 1))
+        assert pipeline.second_started.wait(.5)
+        assert store.snapshot().overlay is not None and coordinator.game_hint() is None
+        pipeline.second_gate.set()
+        wait_until(lambda: coordinator.game_hint() is not None)
+        hint = coordinator.game_hint()
+        coordinator._game_hint = replace(hint, verified_at=time.perf_counter() - 2)
+        assert coordinator.game_hint() is None
+        capture._status = CaptureStatus(CapturePhase.CAPTURING, replace(target, hwnd=121))
+        assert coordinator.game_hint() is None
+        publish_detected(hub, detector, frame(5, 3))
+        wait_until(lambda: store.snapshot().overlay is None)
+        publish_detected(hub, detector, frame(6, 3))
+        wait_until(lambda: coordinator.game_hint() is not None)
+        assert coordinator.game_hint().hwnd == 121
+        detector.present = False
+        publish_detected(hub, detector, frame(7, 0))
+        wait_until(lambda: coordinator.game_hint() is None)
+    finally:
+        pipeline.second_gate.set()
+        coordinator.stop()
+    assert coordinator.game_hint() is None
 
 
 def test_coordinator_passes_measured_layout_to_capable_pipeline() -> None:

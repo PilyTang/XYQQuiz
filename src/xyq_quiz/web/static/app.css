@@ -15,6 +15,16 @@ body { margin: 0; min-height: 100vh; overflow: hidden; background: #080d18; colo
 .canvas-stack.preview-paused::after { content: "预览已暂停，识别继续"; color: #94a3b8; }
 .canvas-stack.preview-paused #previewHint { display: none; }
 #previewPauseButton { width: 100%; margin-bottom: 14px; }
+#gameOverlayButton { width: 100%; }
+#gameOverlayHint { margin: 7px 0 14px; line-height: 1.55; }
+.app-shell.game-overlay-active { display: flex; justify-content: center; align-items: center; }
+.game-overlay-active .sidebar { width: min(100%, 460px); max-height: 100%; }
+.game-overlay-active .preview-panel, .game-overlay-active #previewPauseButton,
+.game-overlay-active .status-grid > div:nth-child(n+6),
+.game-overlay-active .actions button:not(#shutdownButton),
+.game-overlay-active .local-bank-panel, .game-overlay-active #performanceRecordingStatus { display: none; }
+.game-overlay-active .actions { grid-template-columns: 1fr; }
+.game-overlay-active #gameOverlayHint { color: #86efac; }
 .sidebar { min-height: 0; overflow-y: auto; padding: 24px; }
 .eyebrow { color: #22c55e; font-size: .75rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
 h1 { margin: 4px 0 24px; font-size: 1.5rem; }

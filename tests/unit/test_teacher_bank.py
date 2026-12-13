@@ -222,6 +222,23 @@ def test_all_supplement_icons_match_after_game_size_rescale(side,border):
     assert count == 114
 
 
+def test_template_cache_prepares_only_candidates_and_is_bank_local():
+    from xyq_quiz.knowledge.teacher_matcher import TeacherIconMatcher
+    bank = load_teacher_bank(ROOT / "data/teachers_day")
+    matcher = TeacherIconMatcher(bank)
+    record, image = bank.records[0], bank.images[0]
+    options = (record.name, "其他选项甲", "其他选项乙", "其他选项丙")
+    first = matcher.match(image, options)
+    info = matcher._templates.cache_info()
+    assert 0 < info.currsize < bank.count
+    assert info.maxsize == 96
+    assert matcher.match(image, options) == first
+    assert matcher._templates.cache_info().hits >= info.currsize
+    parallel = TeacherIconMatcher(bank, parallel=True)
+    assert parallel._templates.cache_info().currsize == 0
+    assert parallel.match(image, options) == first
+
+
 def test_future_supplement_source_uses_same_image_normalization():
     from xyq_quiz.knowledge.teacher_matcher import TeacherIconMatcher
     bank = load_teacher_bank(ROOT / "data/teachers_day/supplements")

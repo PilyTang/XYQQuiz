@@ -20,6 +20,7 @@ from xyq_quiz.capture.hub import LatestFrameHub
 from xyq_quiz.capture.models import CaptureStatus, CapturedFrame
 from xyq_quiz.capture.video import LatestVideoHub
 from xyq_quiz.config import MatchConfig
+from xyq_quiz.desktop.game_overlay import GameOverlay
 from xyq_quiz.diagnostics import (
     DiagnosticSnapshot,
     DiagnosticUnavailable,
@@ -137,7 +138,10 @@ class Services:
     video_hub: LatestVideoHub | None = None
     teacher_updater: TeacherBankUpdater | None = None
     teacher_bank: TeacherBankSnapshot | None = None
+    parallel_icon_match: bool = False
     updates: UpdateChecker | None = None
+    game_overlay: GameOverlay | None = None
+    minimize: Callable[[], bool] | None = None
     _lifespan_claimed: bool = field(default=False, init=False, repr=False)
     _claim_lock: threading.Lock = field(
         default_factory=threading.Lock,
@@ -162,6 +166,14 @@ class Services:
             if self._lifespan_claimed:
                 raise RuntimeError("services are single-use across app lifespans")
             self._lifespan_claimed = True
+
+    def overlay_status(self) -> dict:
+        overlay = self.game_overlay
+        return {
+            "available": overlay is not None,
+            "enabled": overlay.enabled if overlay else False,
+            "error": overlay.error if overlay else "",
+        }
 
     def replace_knowledge(
         self,
@@ -212,7 +224,7 @@ class Services:
             return metadata
 
     def install_teacher_bank(self, bank: TeacherBankSnapshot) -> None:
-        matcher = TeacherIconMatcher(bank)
+        matcher = TeacherIconMatcher(bank, parallel=self.parallel_icon_match)
         with self._knowledge_lock:
             self.coordinator.invalidate_cache()
             self.pipeline.replace_teacher_matcher(matcher)
@@ -284,8 +296,12 @@ def create_app(
             yield
         finally:
             try:
-                if coordinator_started:
-                    await asyncio.to_thread(services.coordinator.stop)
+                try:
+                    if services.game_overlay is not None:
+                        await asyncio.to_thread(services.game_overlay.set_enabled, False)
+                finally:
+                    if coordinator_started:
+                        await asyncio.to_thread(services.coordinator.stop)
             finally:
                 try:
                     if capture_started:
@@ -410,6 +426,26 @@ def create_app(
         payload["question_banks"] = services.bank_status()
         return payload
 
+    @app.post("/api/game-overlay")
+    async def game_overlay(request: Request) -> JSONResponse:
+        overlay = services.game_overlay
+        if overlay is None:
+            return JSONResponse(status_code=503, content={"error": "当前环境不支持游戏浮层"})
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = None
+        if (not isinstance(payload, dict) or set(payload) != {"enabled"}
+                or type(payload["enabled"]) is not bool):
+            return JSONResponse(status_code=400, content={"error": "请指定是否启用精简模式"})
+        try:
+            await asyncio.to_thread(overlay.set_enabled, payload["enabled"])
+        except RuntimeError as error:
+            return JSONResponse(status_code=503, content={"error": str(error)})
+        if overlay.enabled and services.minimize is not None:
+            await asyncio.to_thread(services.minimize)
+        return JSONResponse(content={"ok": True, "game_overlay": services.overlay_status()})
+
     @app.get("/api/performance")
     async def performance_status() -> JSONResponse:
         controller = services.performance
@@ -419,6 +455,7 @@ def create_app(
                 content={"ok": False, "error": "性能后端服务未配置"},
             )
         return JSONResponse(content={"ok": True, **controller.payload(),
+                                    "game_overlay": services.overlay_status(),
                                     "recording": services.runtime.performance_recording.status()})
 
     @app.post("/api/performance/recording")

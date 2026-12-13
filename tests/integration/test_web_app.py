@@ -303,16 +303,20 @@ def test_performance_recording_start_stop_export_and_bad_ack(tmp_path):
             assert json.loads(archive.read('report.json'))['status']['questions']==1
 
 
-def test_software_updates_auth_settings_and_manual_check(tmp_path):
+@pytest.mark.parametrize("with_setup", [False, True])
+def test_software_updates_auth_settings_and_manual_check(tmp_path, with_setup):
     import httpx
     from xyq_quiz.updates import UpdateChecker, REPOSITORY
     fixture = _services(tmp_path)
     calls = []
+    base = REPOSITORY + "/-/releases/download/v0.9.0/XYQQuiz-v0.9.0-win10-win11-x64"
+    manifest = {"schema_version": 1, "version": "0.9.0", "notes": "新版",
+                "sha256": "a" * 64, "download_url": base + ".zip"}
+    if with_setup:
+        manifest.update(setup_url=base + "-Setup.exe", setup_sha256="b" * 64)
     def handle(request):
         calls.append(request)
-        return httpx.Response(200, json={"schema_version": 1, "version": "0.9.0",
-            "notes": "新版", "sha256": "a" * 64,
-            "download_url": REPOSITORY + "/-/releases/download/v0.9.0/XYQQuiz-v0.9.0-win10-win11-x64.zip"})
+        return httpx.Response(200, json=manifest)
     fixture.services.updates = UpdateChecker(tmp_path / "update-state", transport=httpx.MockTransport(handle))
     security = LocalWebSecurity("127.0.0.1", 8765, process_token="update-test-token")
     headers = {TOKEN_HEADER: "update-test-token", "Origin": "http://127.0.0.1:8765"}
@@ -327,6 +331,9 @@ def test_software_updates_auth_settings_and_manual_check(tmp_path):
         assert not calls
         result = client.post("/api/software-update", headers=headers, json={"action": "check"})
         assert result.json()["available"]
+        latest = result.json()["latest"]
+        assert latest["download_url"] == base + ("-Setup.exe" if with_setup else ".zip")
+        assert latest["sha256"] == ("b" if with_setup else "a") * 64
         assert len(calls) == 1
 
 
@@ -402,6 +409,30 @@ def test_status_reports_runtime_and_capture_state(tmp_path: Path) -> None:
     assert response.status_code == 200
     assert response.json()["phase"] == "MONITORING"
     assert response.json()["capture"]["phase"] == "CAPTURING"
+
+
+def test_game_overlay_controls_only_visibility_and_stops_on_exit(tmp_path):
+    fixture = _services(tmp_path)
+    events = []
+    overlay = SimpleNamespace(enabled=False, error="")
+
+    def toggle(enabled):
+        events.append(enabled)
+        overlay.enabled = enabled
+
+    overlay.set_enabled = toggle
+    fixture.services.game_overlay = overlay
+    fixture.services.minimize = lambda: events.append("minimized")
+    with TestClient(create_app(fixture.services)) as client:
+        for data in ({"enabled": "false"}, {"enabled": True, "hwnd": 123}, {"rect": [0,0,1,1]}):
+            assert client.post("/api/game-overlay", json=data).status_code == 400
+        assert not events
+        response = client.post("/api/game-overlay", json={"enabled": True})
+        assert response.json()["game_overlay"]["enabled"]
+        assert events == [True, "minimized"]
+        assert not client.post("/api/game-overlay", json={"enabled": False}).json()["game_overlay"]["enabled"]
+        client.post("/api/game-overlay", json={"enabled": True})
+    assert events == [True, "minimized", False, True, "minimized", False]
 
 
 def test_native_preview_layout_and_overlay_are_forwarded_to_capture(

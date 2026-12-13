@@ -40,6 +40,9 @@ let videoDecoder = null;
 const videoFrameIds = new Map();
 let confirmationResolver = null;
 let previewPaused = false;
+let overlayMode = false;
+let overlayChanging = false;
+let pausedBeforeOverlay = false;
 let performanceRecording = {enabled: false, questions: 0};
 let latestStateVersion = null;
 
@@ -481,6 +484,7 @@ async function loadPerformanceStatus({
   const result = await response.json();
   if (!response.ok || !result.ok) throw new Error(result.error || `HTTP ${response.status}`);
   performanceSnapshot = result;
+  if (!overlayChanging && result.game_overlay) renderOverlayMode(result.game_overlay);
   renderPerformanceRecording(result.recording);
   renderBackendStatus();
   if (renderDialog) {
@@ -837,14 +841,51 @@ async function initialize() {
 new ResizeObserver(scheduleNativePreviewLayout).observe(canvasStack);
 window.addEventListener("resize", scheduleNativePreviewLayout);
 document.addEventListener("visibilitychange", scheduleNativePreviewLayout);
-document.getElementById("previewPauseButton").addEventListener("click", () => {
-  previewPaused = !previewPaused;
+function setPreviewPaused(paused) {
+  previewPaused = paused;
   canvasStack.classList.toggle("preview-paused", previewPaused);
   const button = document.getElementById("previewPauseButton");
   button.textContent = previewPaused ? "恢复预览" : "暂停预览（识别继续）";
   button.setAttribute("aria-pressed", String(previewPaused));
   renderBackendStatus();
   void reportNativePreviewLayout();
+}
+document.getElementById("previewPauseButton").addEventListener("click", () => {
+  setPreviewPaused(!previewPaused);
+});
+
+const overlayButton = document.getElementById("gameOverlayButton");
+const overlayHint = document.getElementById("gameOverlayHint");
+function renderOverlayMode(value) {
+  overlayButton.disabled = !value.available;
+  if (overlayMode !== value.enabled) {
+    if (value.enabled) pausedBeforeOverlay = previewPaused;
+    overlayMode = value.enabled;
+    document.querySelector(".app-shell").classList.toggle("game-overlay-active", overlayMode);
+    setPreviewPaused(overlayMode || pausedBeforeOverlay);
+    scheduleNativePreviewLayout();
+  }
+  overlayButton.setAttribute("aria-pressed", String(overlayMode));
+  overlayButton.textContent = overlayMode ? "退出精简模式 · 返回预览" : "精简模式 · 在游戏上框选";
+  overlayHint.textContent = value.error || (overlayMode
+    ? "切回游戏即可看到答案框。实线为高可信答案，虚线为候选。可最小化本窗口继续识别。"
+    : "开启后桌面助手自动最小化，答案框不拦截点击。");
+}
+
+overlayButton.addEventListener("click", async () => {
+  overlayChanging = true;
+  overlayButton.disabled = true;
+  try {
+    const response = await apiFetch("/api/game-overlay", {body: {enabled: !overlayMode}});
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || "精简模式不可用");
+    renderOverlayMode(result.game_overlay);
+  } catch (error) {
+    overlayHint.textContent = error.message;
+  } finally {
+    overlayChanging = false;
+    overlayButton.disabled = false;
+  }
 });
 
 function requestConfirmation({eyebrow, title, message, acceptLabel = "确认"}) {
@@ -1074,6 +1115,15 @@ document.getElementById("backendSettingsApply").addEventListener("click", () => 
   void saveBackendSettings("apply");
 });
 
+function updateDownloadLink(link, latest) {
+  const setup = latest.download_url.endsWith("-Setup.exe");
+  link.href = latest.download_url;
+  link.textContent = setup ? "下载自解压包（EXE）" : "下载便携包（ZIP）";
+  return setup
+    ? "下载后请先退出 XYQQuiz，再运行安装包。可覆盖更新，也可选择其他目录。"
+    : "请先退出 XYQQuiz，将 ZIP 完整解压到新目录后运行。";
+}
+
 function renderSoftwareUpdate(value) {
   document.getElementById("softwareVersion").textContent = `v${value.current_version}${value.available ? " · 有新版" : ""}`;
   document.getElementById("softwareUpdateEnabled").checked = value.enabled;
@@ -1082,10 +1132,10 @@ function renderSoftwareUpdate(value) {
   if (value.checked_at) status.textContent += ` · 上次成功检查：${new Date(value.checked_at * 1000).toLocaleString()}`;
   const download = document.getElementById("softwareUpdateDownload");
   download.hidden = !value.available;
-  if (value.available) download.href = value.latest.download_url;
+  const instructions = value.available ? updateDownloadLink(download, value.latest) : "";
   const notes = document.getElementById("softwareUpdateNotes");
   notes.hidden = !value.available;
-  notes.textContent = value.available ? `${value.latest.notes}\n\nSHA-256：${value.latest.sha256}\n请解压到新目录运行。` : "";
+  notes.textContent = value.available ? `${value.latest.notes}\n\nSHA-256：${value.latest.sha256}\n${instructions}` : "";
 }
 
 async function softwareUpdateAction(action, extra = {}) {
@@ -1131,7 +1181,9 @@ function showStartupUpdate() {
   document.getElementById("softwareUpdateTitle").textContent = `发现新版 ${value.latest.version}`;
   document.getElementById("softwareUpdateMessage").textContent = `当前版本 ${value.current_version}，新版本已可下载。`;
   document.getElementById("softwareUpdateDialogNotes").textContent = value.latest.notes || "此版本暂无更新说明。";
-  document.getElementById("softwareUpdateDialogDownload").href = value.latest.download_url;
+  const link = document.getElementById("softwareUpdateDialogDownload");
+  document.getElementById("softwareUpdateInstructions").textContent =
+    updateDownloadLink(link, value.latest) + "稍后也可从右侧“软件更新”中下载。";
   softwareUpdateDialog.showModal();
   scheduleNativePreviewLayout();
 }

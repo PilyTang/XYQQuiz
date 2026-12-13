@@ -336,6 +336,15 @@ def test_dialog_localizes_independently_of_canvas_resolution(size, scale):
     assert abs(again.option_rects[3].x-layout.option_rects[3].x) <= 3
 
 
+def test_parallel_and_serial_title_scans_keep_identical_evidence():
+    first = TeacherLayoutDetector(PROFILE)
+    second = TeacherLayoutDetector(PROFILE, parallel_search=True)
+    for frame in (dialog_canvas(), dialog_canvas(), dialog_canvas((1920,1080),1.5),
+                  np.full((768,1024,3),60,np.uint8)):
+        assert first.detect(frame) == second.detect(frame)
+        assert first.suspected == second.suspected
+
+
 def test_partial_dialog_and_no_dialog_are_not_accepted():
     detector = TeacherLayoutDetector(PROFILE)
     frame = dialog_canvas()

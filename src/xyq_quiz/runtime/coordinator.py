@@ -77,6 +77,17 @@ class Pipeline(Protocol):
     ) -> RecognitionResult: ...
 
 
+@dataclass(frozen=True, slots=True)
+class GameHint:
+    hwnd: int
+    pid: int
+    frame_size: tuple[int, int]
+    rect: tuple[float, float, float, float]
+    level: ConfidenceLevel
+    version: int
+    verified_at: float
+
+
 class RecognitionCoordinator:
     """Coordinate recognition for one application-service lifetime.
 
@@ -125,8 +136,22 @@ class RecognitionCoordinator:
         self._restart_forbidden = False
         self._diagnostic_lock = threading.Lock()
         self._diagnostic_snapshot = None
+        self._game_hint: GameHint | None = None
         self.diagnostic_metadata = lambda: {}
         self.diagnostic_config = None
+
+    def game_hint(self) -> GameHint | None:
+        """Only expose a hint tied to the current capture and runtime answer."""
+        hint = self._game_hint
+        if hint is None or hint.version != self._store.snapshot().version:
+            return None
+        status = self._capture_service.status()
+        target = status.target
+        if (status.phase is not CapturePhase.CAPTURING or target is None
+                or (target.hwnd, target.process_id) != (hint.hwnd, hint.pid)
+                or time.perf_counter() - hint.verified_at > 1.0):
+            return None
+        return hint
 
     def latest_diagnostic_snapshot(self):
         with self._diagnostic_lock:
@@ -225,6 +250,7 @@ class RecognitionCoordinator:
         observed_hash: str | None = None
         observed_identity: _QuizCacheIdentity | None = None
         observed_layout: _FrameLayoutIdentity | None = None
+        observed_at = 0.0
         last_layout_scan_at: float | None = None
         layout_missing_since: float | None = None
         layout_missing_cleared = False
@@ -325,7 +351,11 @@ class RecognitionCoordinator:
             }:
                 self._store.set_phase(RuntimePhase.MONITORING)
 
-            frame = self._frame_hub.wait_after(last_frame_id, timeout=0.02)
+            frame = (
+                self._frame_hub.wait_after(last_frame_id, timeout=0.02)
+                if running is None else
+                self._frame_hub.wait_after_or_done(last_frame_id, running[4], timeout=0.02)
+            )
             if self._stop_event.is_set():
                 break
             if frame is not None:
@@ -415,7 +445,11 @@ class RecognitionCoordinator:
                     else:
                         layout_missing_since = None
                         layout_missing_cleared = False
-                        layout_signature = _frame_layout_identity(frame.bgr, layout)
+                        target = capture_status.target
+                        observed_at = frame.captured_at_ns / 1e9
+                        layout_signature = _frame_layout_identity(
+                            frame.bgr, layout, (target.hwnd, target.process_id) if target else None,
+                        )
                         layout_changed = (
                             observed_layout is not None
                             and layout_signature != observed_layout
@@ -555,6 +589,7 @@ class RecognitionCoordinator:
                                 # not byte-identical.  Keep the existing overlay
                                 # while two matching frames settle, then remap.
                                 active_identity = identity
+                                active_result_level = None
                                 retry_delay_seconds = _RECOGNITION_RETRY_SECONDS
                                 generation = active_generation
                                 if generation is not None:
@@ -682,6 +717,12 @@ class RecognitionCoordinator:
                         except Exception:
                             logging.getLogger(__name__).warning("识别诊断现场保存失败", exc_info=False)
 
+            # The independent overlay must not keep a previous option while
+            # remapping, nor use the preview's missing-dialog grace interval.
+            self._game_hint = self._verified_game_hint(
+                observed_layout, observed_at, active_generation, active_result_level,
+                active_identity, observed_identity, layout_missing_since,
+            )
             if running is None and pending is not None:
                 (
                     question_hash,
@@ -720,6 +761,7 @@ class RecognitionCoordinator:
                             recognition_frame,
                             generation,
                         )
+                future.add_done_callback(self._frame_hub.notify_completion)
                 running = (
                     question_hash,
                     recognition_identity,
@@ -730,6 +772,18 @@ class RecognitionCoordinator:
                     recognition_layout,
                 )
                 last_attempt_at = time.monotonic()
+
+    def _verified_game_hint(
+        self, layout, observed_at, generation, level, active, observed, missing_since,
+    ) -> GameHint | None:
+        if (layout is None or layout.target is None or missing_since is not None
+                or level not in (ConfidenceLevel.HIGH, ConfidenceLevel.CANDIDATE)
+                or active is None or observed is None or not _same_quiz_identity(active, observed)):
+            return None
+        state = self._store.snapshot()
+        if state.generation_id != generation or state.overlay is None or state.confidence_level != level:
+            return None
+        return GameHint(*layout.target, layout.frame_size, state.overlay, level, state.version, observed_at)
 
     def _current_cache_epoch(self) -> int:
         with self._cache_lock:
@@ -854,6 +908,7 @@ class _FrameLayoutIdentity:
     profile_name: str
     frame_size: tuple[int, int]
     layout_signature: tuple[tuple[int, int, int, int], ...]
+    target: tuple[int, int] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -876,12 +931,14 @@ def _same_quiz_identity(
 def _frame_layout_identity(
     frame: NDArray[np.uint8],
     layout: DetectedLayout,
+    target: tuple[int, int] | None = None,
 ) -> _FrameLayoutIdentity:
     height, width = frame.shape[:2]
     return _FrameLayoutIdentity(
         profile_name=layout.profile_name or "",
         frame_size=(width, height),
         layout_signature=_layout_signature(layout),
+        target=target,
     )
 
 
